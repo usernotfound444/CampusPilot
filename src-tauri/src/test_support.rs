@@ -10,8 +10,16 @@ pub fn trace(message: &str) {
 pub fn fixture() -> Connection {
     trace("open fixture");
     let c = Connection::open_in_memory().unwrap();
+    for (index, statement) in include_str!("schema.sql").split(';').enumerate() {
+        if !statement.trim().is_empty() {
+            trace(&format!(
+                "schema statement {index}: {}",
+                statement.trim().lines().next().unwrap_or("")
+            ));
+            c.execute_batch(statement).unwrap();
+        }
+    }
     for sql in [
-        include_str!("schema.sql"),
         include_str!("migration_2.sql"),
         include_str!("migration_3.sql"),
         include_str!("migration_4.sql"),

@@ -31,5 +31,18 @@ jobs:
         env:
           RUST_MIN_STACK: "16777216"
           CAMPUSPILOT_TEST_TRACE: "1"
+      - name: Inspect native test crash
+        if: failure()
+        shell: pwsh
+        run: |
+          $debugger = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x64\cdb.exe'
+          if (!(Test-Path -LiteralPath $debugger)) {
+            Write-Host 'Windows SDK debugger is unavailable on this runner.'
+            exit 0
+          }
+          $test = Get-ChildItem 'src-tauri\target\debug\build\campuspilot' -Recurse -Filter 'campuspilot-*.exe' | Select-Object -First 1
+          if (!$test) { throw 'Rust test executable not found.' }
+          & $debugger -o -g -G -c 'sxe av;g;.exr -1;.ecxr;kb;q' $test.FullName --exact backup::tests::invalid_policy_rolls_back
+          exit 0
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc
