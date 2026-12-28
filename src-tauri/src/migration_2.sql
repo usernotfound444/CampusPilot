@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS schedule_rules(id TEXT PRIMARY KEY, term_id TEXT NOT NULL REFERENCES terms(id), subject_id TEXT NOT NULL REFERENCES subjects(id), body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS class_details(occurrence_id TEXT PRIMARY KEY REFERENCES occurrences(id) ON DELETE CASCADE, rule_id TEXT REFERENCES schedule_rules(id), duration INTEGER NOT NULL DEFAULT 60, room TEXT NOT NULL DEFAULT '', overridden INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS revision_log(id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE, reviewed_at TEXT NOT NULL, rating TEXT NOT NULL, next_date TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reminder_delivery(id TEXT PRIMARY KEY, record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE, due TEXT NOT NULL, state TEXT NOT NULL, snooze_until TEXT, error TEXT, lease_until TEXT);
+CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_delivery_state ON reminder_delivery(state,due);
+CREATE INDEX IF NOT EXISTS idx_records_subject ON records(subject_id,kind);
+CREATE INDEX IF NOT EXISTS idx_classes_subject_date ON occurrences(subject_id,date,time);
+CREATE INDEX IF NOT EXISTS idx_rules_term ON schedule_rules(term_id);
+INSERT OR IGNORE INTO migrations(version) VALUES(2);

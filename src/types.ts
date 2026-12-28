@@ -9,7 +9,8 @@ export interface Subject {id:string;term_id:string;name:string;code:string;credi
 export interface Occurrence {id:string;subject_id:string;occurrence_key:string;date:string;time:string;kind:string;status:string}
 export interface Grade {id:string;subject_id:string;grade:string;source:'official'|'prediction';course_key:string}
 export interface RecordItem {id:string;profile_id:string;term_id:string|null;subject_id:string|null;kind:string;title:string;body:string;date:string}
-export interface Snapshot {profiles:Profile[];policies:PolicyRow[];terms:Term[];subjects:Subject[];occurrences:Occurrence[];grades:Grade[];records:RecordItem[]}
+export interface ExtraRow {id:string;body:string;term_id?:string;subject_id?:string;occurrence_id?:string;rule_id?:string;duration?:number;room?:string;card_id?:string;rating?:string;next_date?:string;record_id?:string;due?:string;state?:string;snooze_until?:string;error?:string;path?:string;storage?:string;filename?:string}
+export interface Snapshot {profiles:Profile[];policies:PolicyRow[];terms:Term[];subjects:Subject[];occurrences:Occurrence[];grades:Grade[];records:RecordItem[];rules?:ExtraRow[];classDetails?:ExtraRow[];revisions?:ExtraRow[];deliveries?:ExtraRow[];attachments?:ExtraRow[]}
 export interface Prediction {attended:number;conducted:number;percentage:number|null;eligible:boolean|null;maxAbsences:number|null;recovery:number|null;recoveryPossible:boolean|null;projected:number|null;remaining:number|null}
 export interface Calculation {subjects:{id:string;name:string;threshold:number|null;prediction:Prediction|null;types:{kind:string;threshold:number;prediction:Prediction}[];attended:number;conducted:number;penalty:number}[];attended:number;conducted:number;semester:Prediction|null;sgpa:number|null;predictedSgpa:number|null;cgpa:number|null;compatible:boolean;policy:Policy}
 export const empty:Snapshot={profiles:[],policies:[],terms:[],subjects:[],occurrences:[],grades:[],records:[]};

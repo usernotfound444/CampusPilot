@@ -180,11 +180,11 @@ pub fn calculate(db: tauri::State<Database>, term: String) -> Result<Value, Stri
     let mut compatible = true;
     let mut q = c
         .prepare(
-            "SELECT p.body FROM terms t JOIN policies p ON p.id=t.policy_id WHERE t.profile_id=?1",
+            "SELECT DISTINCT p.body FROM terms t JOIN policies p ON p.id=t.policy_id WHERE t.profile_id=?1 AND t.end_date<=(SELECT end_date FROM terms WHERE id=?2) AND EXISTS(SELECT 1 FROM subjects s JOIN grades g ON g.subject_id=s.id WHERE s.term_id=t.id AND g.source='official')",
         )
         .map_err(e)?;
     let bodies = q
-        .query_map([&profile], |r| r.get::<_, String>(0))
+        .query_map(params![profile, term], |r| r.get::<_, String>(0))
         .map_err(e)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(e)?;
@@ -197,9 +197,9 @@ pub fn calculate(db: tauri::State<Database>, term: String) -> Result<Value, Stri
         }
     }
     if compatible {
-        let mut q=c.prepare("SELECT g.course_key,s.credits,g.grade,CAST(strftime('%s',t.end_date) AS INTEGER) FROM grades g JOIN subjects s ON s.id=g.subject_id JOIN terms t ON t.id=s.term_id WHERE t.profile_id=?1 AND g.source='official' ORDER BY t.end_date").map_err(e)?;
+        let mut q=c.prepare("SELECT g.course_key,s.credits,g.grade,CAST(strftime('%s',t.end_date) AS INTEGER) FROM grades g JOIN subjects s ON s.id=g.subject_id JOIN terms t ON t.id=s.term_id WHERE t.profile_id=?1 AND t.end_date<=(SELECT end_date FROM terms WHERE id=?2) AND g.source='official' ORDER BY t.end_date").map_err(e)?;
         cumulative = q
-            .query_map(params![profile], |r| {
+            .query_map(params![profile, term], |r| {
                 Ok(GradeInput {
                     course_key: r.get(0)?,
                     credits: r.get(1)?,
@@ -220,15 +220,32 @@ pub fn calculate(db: tauri::State<Database>, term: String) -> Result<Value, Stri
         json!({"subjects":results,"attended":total_p,"conducted":total_h,"semester":semester,"sgpa":sgpa,"predictedSgpa":predicted_sgpa,"cgpa":cgpa,"compatible":compatible,"policy":pol}),
     )
 }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scenario {
+    subject: String,
+    grade: String,
+}
 #[tauri::command]
 pub fn simulate(
-    policy: Policy,
+    db: tauri::State<Database>,
+    term: String,
     current: f64,
     completed: f64,
     remaining: f64,
     target: f64,
     expected: Option<f64>,
+    scenarios: Option<Vec<Scenario>>,
 ) -> Result<Value, String> {
+    let c = db.0.lock().map_err(e)?;
+    let body: String = c
+        .query_row(
+            "SELECT p.body FROM policies p JOIN terms t ON t.policy_id=p.id WHERE t.id=?1",
+            [&term],
+            |r| r.get(0),
+        )
+        .map_err(e)?;
+    let policy: Policy = serde_json::from_str(&body).map_err(e)?;
     policy::validate(&policy)?;
     let (required, feasible) = policy::forecast(
         current,
@@ -244,7 +261,50 @@ pub fn simulate(
     let total = completed + remaining;
     let best_case = (current * completed + maximum * remaining) / total;
     let projected = expected.map(|x| (current * completed + x * remaining) / total);
-    Ok(json!({"required":required,"feasible":feasible,"bestCase":best_case,"projected":projected}))
+    let mut seen = std::collections::HashSet::new();
+    let (mut credits, mut points) = (0.0, 0.0);
+    let mut contributions = Vec::new();
+    for scenario in scenarios.unwrap_or_default() {
+        if !seen.insert(scenario.subject.clone()) {
+            return Err("Duplicate subject scenario.".into());
+        }
+        let (name, weight): (String, f64) = c
+            .query_row(
+                "SELECT name,credits FROM subjects WHERE id=?1 AND term_id=?2",
+                params![scenario.subject, term],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(e)?;
+        let value = policy
+            .grading
+            .bands
+            .iter()
+            .find(|b| b.label == scenario.grade)
+            .ok_or("Unknown scenario grade.")?
+            .points;
+        credits += weight;
+        points += weight * value;
+        contributions.push(
+            json!({"subject":name,"credits":weight,"points":value,"weightedPoints":weight*value}),
+        );
+    }
+    if credits > remaining + 1e-9 {
+        return Err("Subject credits exceed the planned remaining credits.".into());
+    }
+    let scenario_projected =
+        if credits > 0.0 && ((remaining - credits).abs() < 1e-9 || expected.is_some()) {
+            Some(
+                (current * completed
+                    + points
+                    + expected.unwrap_or(0.0) * (remaining - credits).max(0.0))
+                    / total,
+            )
+        } else {
+            None
+        };
+    Ok(
+        json!({"required":required,"feasible":feasible,"bestCase":best_case,"projected":projected,"contributions":contributions,"scenarioProjected":scenario_projected}),
+    )
 }
 #[tauri::command]
 pub fn attendance_simulation(

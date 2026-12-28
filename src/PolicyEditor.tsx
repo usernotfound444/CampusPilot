@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import type {Policy} from './types';
 import {example} from './types';
+import {invoke} from '@tauri-apps/api/core';
 export function Field({label,children}:{label:string;children:React.ReactNode}){return <label className="field"><span>{label}</span>{children}</label>}
 export function PolicyEditor({value,onChange}:{value:Policy;onChange:(p:Policy)=>void}){
  const [error,setError]=useState('');
@@ -10,7 +11,7 @@ export function PolicyEditor({value,onChange}:{value:Policy;onChange:(p:Policy)=
  const num=(s:string)=>s===''?null:Number(s);
  const setBand=(i:number,v:Partial<typeof g.bands[number]>)=>setG({bands:g.bands.map((b,j)=>i===j?{...b,...v}:b)});
  function importFile(file:File|undefined){if(!file)return;file.text().then(t=>{try{const p=JSON.parse(t);if(!p.attendance||!p.grading||!Array.isArray(p.grading.bands)||!Array.isArray(p.attendance.penalties)||typeof p.attendance.typeThresholds!=='object')throw Error();onChange(p);setError('')}catch{setError('This file is not a valid policy profile.')}})}
- function exportFile(){const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='campuspilot-policy.json';link.click();URL.revokeObjectURL(url)}
+ function exportFile(){invoke('save_text',{name:'campuspilot-policy.json',format:'json',content:JSON.stringify(value,null,2)}).then(()=>setError('')).catch(e=>setError(String(e)))}
  return <div className="policy-editor">
  <div className="actions"><button type="button" className="secondary" onClick={()=>onChange(example())}>Load editable example</button><label className="secondary file">Import profile<input type="file" accept=".json,application/json" onChange={e=>importFile(e.target.files?.[0])}/></label><button type="button" className="secondary" onClick={exportFile}>Export profile</button></div>
  {error&&<p className="error">{error}</p>}

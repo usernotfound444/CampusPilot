@@ -1,5 +1,7 @@
 # Architecture
 
-The React interface invokes typed Tauri commands. Rust validates writes and computes attendance and GPA using SQLite-backed policy versions. The database lives in the operating system’s per-user application data directory. Core operations require no network access.
+The React desktop interface invokes Rust commands through Tauri. Rust validates writes, resolves institutional policy versions and calculates attendance and GPA. SQLite stores local records. Core workflows work offline.
 
-The policy module contains pure calculation functions. The store module manages transactions and schema initialization. The calculation commands resolve the policy associated with a semester.
+The policy module contains pure calculation functions. The store initializes and migrates the database. Feature modules manage recurring classes, planning, exchange, resources and backups. The Windows reminder worker runs through an opt-in per-user scheduled task and uses the same database.
+
+The analytics charts load on demand. Search indexes record titles and subject codes locally. The installer includes the optimized application and requires WebView2.

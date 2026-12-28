@@ -1,6 +1,6 @@
 [package]
 name = "campuspilot"
-version = "1.0.0"
+version = "1.1.0"
 description = "Offline academic management"
 authors = ["B D Chandan Behera"]
 edition = "2021"
@@ -14,8 +14,13 @@ rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 
+[target.'cfg(windows)'.dependencies]
+winrt-notification = "0.5"
+
 [profile.release]
-opt-level = "s"
+opt-level = 2
+codegen-units = 16
 strip = true

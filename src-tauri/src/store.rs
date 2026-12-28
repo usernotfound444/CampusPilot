@@ -6,6 +6,45 @@ use tauri::Manager;
 use uuid::Uuid;
 
 pub struct Database(pub Mutex<Connection>);
+#[tauri::command]
+pub fn active_profile(db: tauri::State<Database>) -> Result<Option<String>, String> {
+    use rusqlite::OptionalExtension;
+    let c = db.0.lock().map_err(err)?;
+    c.query_row("SELECT p.id FROM profiles p JOIN app_settings a ON a.value=p.id WHERE a.key='active_profile'", [], |r| r.get(0))
+        .optional().map_err(err)
+}
+#[tauri::command]
+pub fn select_profile(db: tauri::State<Database>, profile: Option<String>) -> Result<(), String> {
+    let c = db.0.lock().map_err(err)?;
+    if let Some(id) = profile {
+        let exists: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM profiles WHERE id=?1)",
+                [&id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if !exists {
+            return Err("Unknown profile.".into());
+        }
+        c.execute("INSERT INTO app_settings VALUES('active_profile',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [id]).map_err(err)?;
+    } else {
+        c.execute("DELETE FROM app_settings WHERE key='active_profile'", [])
+            .map_err(err)?;
+    }
+    Ok(())
+}
+pub fn data_dir() -> Result<std::path::PathBuf, String> {
+    if let Some(path) = std::env::var_os("CAMPUSPILOT_DATA_DIR") {
+        let path = std::path::PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err("Data directory must be absolute.".into());
+        }
+        return Ok(path);
+    }
+    let base = std::env::var_os("APPDATA").ok_or("Application data directory unavailable.")?;
+    Ok(std::path::PathBuf::from(base).join("com.campuspilot.desktop"))
+}
 fn id() -> String {
     Uuid::new_v4().to_string()
 }
@@ -29,14 +68,45 @@ fn date(x: &str) -> bool {
     chrono::NaiveDate::parse_from_str(x, "%Y-%m-%d").is_ok()
 }
 pub fn init(app: &tauri::AppHandle) -> Result<Database, Box<dyn std::error::Error>> {
-    let dir = app.path().app_data_dir()?;
+    let dir = if std::env::var_os("CAMPUSPILOT_DATA_DIR").is_some() {
+        data_dir()?
+    } else {
+        app.path().app_data_dir()?
+    };
     std::fs::create_dir_all(&dir)?;
-    let c = Connection::open(dir.join("campuspilot.db"))?;
+    let db_path = dir.join("campuspilot.db");
+    let existing = db_path.exists();
+    let c = Connection::open(&db_path)?;
     c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
     c.execute_batch(include_str!("schema.sql"))?;
+    let migrations = [
+        (2, include_str!("migration_2.sql")),
+        (3, include_str!("migration_3.sql")),
+        (4, include_str!("migration_4.sql")),
+    ];
+    let current: i64 = c.query_row("SELECT COALESCE(MAX(version),0) FROM migrations", [], |r| {
+        r.get(0)
+    })?;
+    if existing && current < 4 {
+        let backup_dir = dir.join("backups");
+        std::fs::create_dir_all(&backup_dir)?;
+        let backup_path = backup_dir.join(format!("pre-migration-{}.db", Uuid::new_v4()));
+        c.backup(rusqlite::DatabaseName::Main, backup_path, None)?;
+    }
+    for (version, sql) in migrations {
+        if version <= current {
+            continue;
+        }
+        c.execute_batch("BEGIN IMMEDIATE;")?;
+        if let Err(e) = c.execute_batch(sql) {
+            let _ = c.execute_batch("ROLLBACK;");
+            return Err(e.into());
+        }
+        c.execute_batch("COMMIT;")?;
+    }
     Ok(Database(Mutex::new(c)))
 }
-fn rows(c: &Connection, sql: &str, key: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn rows(c: &Connection, sql: &str, key: &str) -> Result<Vec<Value>, String> {
     let mut q = c.prepare(sql).map_err(err)?;
     let cols: Vec<String> = q.column_names().iter().map(|x| x.to_string()).collect();
     let iter = q
@@ -71,7 +141,12 @@ pub fn snapshot(db: tauri::State<Database>, profile: String) -> Result<Value, St
       ("subjects","SELECT s.* FROM subjects s JOIN terms t ON t.id=s.term_id WHERE t.profile_id=?1"),
       ("occurrences","SELECT o.* FROM occurrences o JOIN subjects s ON s.id=o.subject_id JOIN terms t ON t.id=s.term_id WHERE t.profile_id=?1"),
       ("grades","SELECT g.* FROM grades g JOIN subjects s ON s.id=g.subject_id JOIN terms t ON t.id=s.term_id WHERE t.profile_id=?1"),
-      ("records","SELECT * FROM records WHERE profile_id=?1 ORDER BY date")
+      ("records","SELECT * FROM records WHERE profile_id=?1 ORDER BY date"),
+      ("rules","SELECT r.* FROM schedule_rules r JOIN terms t ON t.id=r.term_id WHERE t.profile_id=?1"),
+      ("classDetails","SELECT d.* FROM class_details d JOIN occurrences o ON o.id=d.occurrence_id JOIN subjects s ON s.id=o.subject_id JOIN terms t ON t.id=s.term_id WHERE t.profile_id=?1"),
+      ("revisions","SELECT v.* FROM revision_log v JOIN records r ON r.id=v.card_id WHERE r.profile_id=?1"),
+      ("deliveries","SELECT d.* FROM reminder_delivery d JOIN records r ON r.id=d.record_id WHERE r.profile_id=?1"),
+      ("attachments","SELECT a.* FROM attachments a JOIN records r ON r.id=a.record_id WHERE r.profile_id=?1")
     ] {out[key]=json!(rows(&c,sql,&profile)?);}
     Ok(out)
 }
@@ -86,6 +161,9 @@ pub fn create_profile(
         &["name", "institution", "department", "degree", "timezone"],
     )?;
     policy::validate(&policy)?;
+    if s(&data, "timezone").parse::<chrono_tz::Tz>().is_err() {
+        return Err("Select a valid IANA time zone.".into());
+    }
     let enrollment = data["enrollment"]
         .as_i64()
         .ok_or("Enrollment year required.")?;
@@ -236,6 +314,21 @@ pub fn save_item(db: tauri::State<Database>, kind: String, data: Value) -> Resul
             if !owns {
                 return Err("Policy belongs to a different profile.".into());
             }
+            use rusqlite::OptionalExtension;
+            let old_policy: Option<String> = c
+                .query_row("SELECT policy_id FROM terms WHERE id=?1", [&key], |r| {
+                    r.get(0)
+                })
+                .optional()
+                .map_err(err)?;
+            if old_policy
+                .as_ref()
+                .is_some_and(|old| old != &s(&data, "policy_id"))
+            {
+                return Err(
+                    "Use Apply to semester and confirm recalculation to change its policy.".into(),
+                );
+            }
             // Existing terms keep their policy until the explicit confirmation command is used.
             c.execute("INSERT INTO terms(id,profile_id,policy_id,name,academic_year,start_date,end_date,archived,schedule_complete) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO UPDATE SET name=excluded.name,academic_year=excluded.academic_year,start_date=excluded.start_date,end_date=excluded.end_date,archived=excluded.archived,schedule_complete=excluded.schedule_complete",
         params![key,s(&data,"profile_id"),s(&data,"policy_id"),s(&data,"name"),s(&data,"academic_year"),start,end,data["archived"].as_bool().unwrap_or(false),data["schedule_complete"].as_bool().unwrap_or(false)]).map_err(err)?;
@@ -247,6 +340,16 @@ pub fn save_item(db: tauri::State<Database>, kind: String, data: Value) -> Resul
             if !credits.is_finite()
                 || credits < 0.0
                 || threshold.is_some_and(|x| !(0.0..=100.0).contains(&x))
+                || !matches!(
+                    s(&data, "kind").as_str(),
+                    "theory"
+                        | "lab"
+                        | "tutorial"
+                        | "project"
+                        | "elective"
+                        | "workshop"
+                        | "internship"
+                )
             {
                 return Err("Invalid credits or threshold.".into());
             }
@@ -270,8 +373,18 @@ pub fn save_item(db: tauri::State<Database>, kind: String, data: Value) -> Resul
             {
                 return Err("Invalid class occurrence.".into());
             }
+            crate::features::parse_time(&s(&data, "time"))?;
+            let duplicate:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM occurrences WHERE subject_id=?1 AND date=?2 AND time=?3 AND kind=?4 AND id<>?5)",params![s(&data,"subject_id"),s(&data,"date"),s(&data,"time"),s(&data,"kind"),key],|r|r.get(0)).map_err(err)?;
+            if duplicate {
+                return Err("This class occurrence already exists.".into());
+            }
             c.execute("INSERT INTO occurrences VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET date=excluded.date,time=excluded.time,kind=excluded.kind,status=excluded.status",
           params![key,s(&data,"subject_id"),s(&data,"occurrence_key"),s(&data,"date"),s(&data,"time"),s(&data,"kind"),s(&data,"status")]).map_err(err)?;
+            c.execute(
+                "UPDATE class_details SET overridden=1 WHERE occurrence_id=?1",
+                [&key],
+            )
+            .map_err(err)?;
         }
         "grade" => {
             require(&data, &["subject_id", "grade", "source", "course_key"])?;
@@ -305,9 +418,46 @@ pub fn save_item(db: tauri::State<Database>, kind: String, data: Value) -> Resul
                         | "note"
                         | "reminder"
                         | "event"
+                        | "assessment"
+                        | "plan"
+                        | "result"
                 )
             {
                 return Err("Invalid academic record.".into());
+            }
+            if s(&data, "kind") == "assessment" {
+                let b = &data["body"];
+                let max = b["maximum"].as_f64().unwrap_or(0.0);
+                let weight = b["weight"].as_f64().unwrap_or(-1.0);
+                let obtained = b["obtained"].as_f64();
+                if s(&data, "subject_id").is_empty()
+                    || max <= 0.0
+                    || !(0.0..=100.0).contains(&weight)
+                    || obtained.is_some_and(|x| x < 0.0 || x > max)
+                {
+                    return Err(
+                        "Assessment requires a subject, valid marks and a weight from 0 to 100."
+                            .into(),
+                    );
+                }
+                let total:f64=c.query_row("SELECT COALESCE(SUM(CAST(json_extract(body,'$.weight') AS REAL)),0) FROM records WHERE subject_id=?1 AND kind='assessment' AND id<>?2",params![s(&data,"subject_id"),key],|r|r.get(0)).map_err(err)?;
+                if total + weight > 100.000001 {
+                    return Err("Assessment weights exceed 100%.".into());
+                }
+            }
+            if s(&data, "kind") == "result" {
+                let body:String=c.query_row("SELECT p.body FROM policies p JOIN terms t ON t.policy_id=p.id WHERE t.id=?1",[s(&data,"term_id")],|r|r.get(0)).map_err(err)?;
+                let p: Policy = serde_json::from_str(&body).map_err(err)?;
+                let b = &data["body"];
+                if ["sgpa", "cgpa"].iter().all(|k| b[*k].is_null())
+                    || ["sgpa", "cgpa"].iter().any(|k| {
+                        b[*k]
+                            .as_f64()
+                            .is_some_and(|x| x < 0.0 || x > p.grading.maximum)
+                    })
+                {
+                    return Err("Enter official results within the semester's GPA scale.".into());
+                }
             }
             let opt = |k: &str| {
                 let v = s(&data, k);
@@ -317,7 +467,24 @@ pub fn save_item(db: tauri::State<Database>, kind: String, data: Value) -> Resul
                     Some(v)
                 }
             };
-            c.execute("INSERT INTO records VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,date=excluded.date",
+            let valid: bool = c
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM terms WHERE id=?1 AND profile_id=?2)",
+                    params![s(&data, "term_id"), s(&data, "profile_id")],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            if !s(&data, "term_id").is_empty() && !valid {
+                return Err("Semester belongs to another profile.".into());
+            }
+            if !s(&data, "subject_id").is_empty() {
+                let valid:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM subjects s JOIN terms t ON t.id=s.term_id WHERE s.id=?1 AND t.profile_id=?2 AND (?3='' OR t.id=?3))",params![s(&data,"subject_id"),s(&data,"profile_id"),s(&data,"term_id")],|r|r.get(0)).map_err(err)?;
+                if !valid {
+                    return Err("Subject belongs to another semester.".into());
+                }
+            }
+            c.execute("DELETE FROM reminder_delivery WHERE record_id=?1 AND state IN ('pending','snoozed','sending')",[&key]).map_err(err)?;
+            c.execute("INSERT INTO records VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,date=excluded.date,subject_id=excluded.subject_id",
           params![key,s(&data,"profile_id"),opt("term_id"),opt("subject_id"),s(&data,"kind"),s(&data,"title"),data["body"].to_string(),s(&data,"date")]).map_err(err)?;
         }
         _ => return Err("Unknown record type.".into()),
