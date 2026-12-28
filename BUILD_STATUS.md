@@ -41,7 +41,7 @@ The following checks were performed on Windows x64 with synthetic academic data.
 | Check | Result |
 | --- | --- |
 | Frontend | 10 tests passed, ESLint passed, production TypeScript and Vite build passed. |
-| Rust | 24 tests passed with the locked dependencies. Tests cover 75% and 85% thresholds, scales including 4, 5, 7 and 10, policy scopes, overrides, failures and repeated courses. Rust formatting passed. Clippy completed with four warnings. |
+| Rust | 25 tests passed with the locked dependencies. Tests cover 75% and 85% thresholds, scales including 4, 5, 7 and 10, policy scopes, overrides, failures, repeated courses and toast XML escaping. Rust formatting passed. Clippy completed with warnings. |
 | Desktop | Optimized installed application launched independently of the development server. The workflow exercised 21 navigation destinations, onboarding, subject and semester forms, assignment, recurring timetable, examination, flashcard review and managed resource import. |
 | Calculations and persistence | Attendance and grade calculations checked against synthetic records. Timer state survived restart and completed history was recorded. Legacy schema 1 migrated through schema 4 with a backup and preserved its 75% policy. |
 | Reminders | A per-user scheduled task ran with the application window closed. The worker recorded successful delivery and the synthetic notification appeared in Windows notification history. The transient banner was not visually observed. |

@@ -131,14 +131,64 @@ pub fn set_scheduler(enabled: bool) -> Result<(), String> {
         Err("Task Scheduler could not change the reminder task. Check Windows permissions.".into())
     }
 }
+#[cfg(any(windows, test))]
+fn toast_xml(title: &str, body: &str) -> String {
+    fn escape(text: &str) -> String {
+        let mut out = String::new();
+        for ch in text.chars() {
+            match ch {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '\t'
+                | '\n'
+                | '\r'
+                | '\u{20}'..='\u{d7ff}'
+                | '\u{e000}'..='\u{fffd}'
+                | '\u{10000}'..='\u{10ffff}' => out.push(ch),
+                _ => {}
+            }
+        }
+        out
+    }
+    format!(
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+        escape(title), escape(body)
+    )
+}
 #[cfg(windows)]
 fn notify(title: &str, body: &str) -> Result<(), String> {
-    use winrt_notification::Toast;
-    Toast::new("com.campuspilot.desktop")
-        .title(title)
-        .text1(body)
-        .show()
-        .map_err(error)
+    use windows::{
+        core::HSTRING,
+        Data::Xml::Dom::XmlDocument,
+        Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+        UI::Notifications::{ToastNotification, ToastNotificationManager},
+    };
+    struct Apartment(bool);
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { RoUninitialize() };
+            }
+        }
+    }
+    let initialized = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+        Ok(()) => true,
+        Err(e) if e.code().0 as u32 == 0x80010106 => false,
+        Err(e) => return Err(error(e)),
+    };
+    let _apartment = Apartment(initialized);
+    let xml = XmlDocument::new().map_err(error)?;
+    xml.LoadXml(&HSTRING::from(toast_xml(title, body)))
+        .map_err(error)?;
+    let toast = ToastNotification::CreateToastNotification(&xml).map_err(error)?;
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
+        "com.campuspilot.desktop",
+    ))
+    .map_err(error)?;
+    notifier.Show(&toast).map_err(error)?;
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    Ok(())
 }
 #[cfg(not(windows))]
 fn notify(_: &str, _: &str) -> Result<(), String> {
@@ -565,6 +615,13 @@ pub fn delivery_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn toast_text_is_valid_xml() {
+        let xml = toast_xml("Math & physics", "<exam>\u{0} tomorrow");
+        assert!(xml.contains("Math &amp; physics"));
+        assert!(xml.contains("&lt;exam&gt; tomorrow"));
+        assert!(!xml.contains('\0'));
+    }
     #[test]
     fn automatic_alerts_use_subject_semester_and_type_policies() {
         let c = crate::test_support::fixture();

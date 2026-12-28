@@ -8,8 +8,6 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 fn export(c: &Connection, profile: &str) -> Result<Value, String> {
-    #[cfg(test)]
-    crate::test_support::trace("export begin");
     let mut v = json!({"version":2});
     for (key,sql) in [
   ("profiles","SELECT * FROM profiles WHERE id=?1"),
@@ -24,13 +22,7 @@ fn export(c: &Connection, profile: &str) -> Result<Value, String> {
   ("revisions","SELECT v.* FROM revision_log v JOIN records r ON r.id=v.card_id WHERE r.profile_id=?1"),
   ("deliveries","SELECT d.* FROM reminder_delivery d JOIN records r ON r.id=d.record_id WHERE r.profile_id=?1"),
   ("attachments","SELECT a.* FROM attachments a JOIN records r ON r.id=a.record_id WHERE r.profile_id=?1")
- ] {
-     #[cfg(test)]
-     crate::test_support::trace(key);
-     v[key]=json!(rows(c,sql,profile)?);
- }
-    #[cfg(test)]
-    crate::test_support::trace("export rows ready");
+ ] {v[key]=json!(rows(c,sql,profile)?);}
     if v["profiles"].as_array().is_none_or(|x| x.len() != 1) {
         return Err("Profile not found.".into());
     }
@@ -338,8 +330,6 @@ fn import(
     persist_files: bool,
     created: &mut Vec<std::path::PathBuf>,
 ) -> Result<String, String> {
-    #[cfg(test)]
-    crate::test_support::trace("import begin");
     if !matches!(v["version"].as_i64(), Some(1 | 2)) || v.to_string().len() > 30_000_000 {
         return Err("Unsupported or oversized backup.".into());
     }
@@ -348,11 +338,7 @@ fn import(
         return Err("Backup must contain one profile.".into());
     }
     let p = &profiles[0];
-    #[cfg(test)]
-    crate::test_support::trace("import profile");
     let pid = uid();
-    #[cfg(test)]
-    crate::test_support::trace("import id ready");
     for k in ["name", "institution", "department", "degree", "timezone"] {
         if text(p, k).is_empty() {
             return Err(format!("Missing profile {k}."));
@@ -361,8 +347,6 @@ fn import(
     if text(p, "timezone").parse::<chrono_tz::Tz>().is_err() {
         return Err("Invalid profile timezone.".into());
     }
-    #[cfg(test)]
-    crate::test_support::trace("import timezone ready");
     c.execute(
         "INSERT INTO profiles VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![

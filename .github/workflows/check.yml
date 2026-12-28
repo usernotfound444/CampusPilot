@@ -14,35 +14,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Select the Windows C compiler
-        shell: pwsh
-        run: |
-          $compiler = Join-Path $env:ProgramFiles 'LLVM\bin\clang-cl.exe'
-          if (!(Test-Path -LiteralPath $compiler)) { throw 'clang-cl is required on the Windows runner' }
-          & $compiler --version
-          "CC=$compiler" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: npm ci
       - run: npm run build
       - run: npm run lint
       - run: npm test
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - name: Run Rust tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1 --nocapture
-        env:
-          RUST_MIN_STACK: "16777216"
-          CAMPUSPILOT_TEST_TRACE: "1"
-      - name: Inspect native test crash
-        if: failure()
-        shell: pwsh
-        run: |
-          $debugger = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x64\cdb.exe'
-          if (!(Test-Path -LiteralPath $debugger)) {
-            Write-Host 'Windows SDK debugger is unavailable on this runner.'
-            exit 0
-          }
-          $test = Get-ChildItem 'src-tauri\target\debug\build\campuspilot' -Recurse -Filter 'campuspilot-*.exe' | Select-Object -First 1
-          if (!$test) { throw 'Rust test executable not found.' }
-          & $debugger -o -g -G -c 'sxe av;g;.exr -1;.ecxr;kb;q' $test.FullName --exact backup::tests::invalid_policy_rolls_back
-          exit 0
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc
+      - name: Verify Windows synchronization imports
+        run: python scripts/check-windows-imports.py src-tauri/target/x86_64-pc-windows-msvc/release/campuspilot.exe
