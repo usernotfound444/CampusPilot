@@ -1,7 +1,14 @@
 use rusqlite::Connection;
 use serde_json::json;
 
+pub fn trace(message: &str) {
+    if std::env::var_os("CAMPUSPILOT_TEST_TRACE").is_some() {
+        eprintln!("test trace: {message}");
+    }
+}
+
 pub fn fixture() -> Connection {
+    trace("open fixture");
     let c = Connection::open_in_memory().unwrap();
     for sql in [
         include_str!("schema.sql"),
@@ -9,8 +16,10 @@ pub fn fixture() -> Connection {
         include_str!("migration_3.sql"),
         include_str!("migration_4.sql"),
     ] {
+        trace("apply fixture schema");
         c.execute_batch(sql).unwrap();
     }
+    trace("insert fixture records");
     let policy = json!({
         "attendance":{"scope":"both","subjectThreshold":75,"semesterThreshold":85,
             "typeThresholds":{"lab":90},"excused":"exclude","warningThreshold":null,
@@ -35,5 +44,6 @@ pub fn fixture() -> Connection {
         [],
     )
     .unwrap();
+    trace("fixture ready");
     c
 }
