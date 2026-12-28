@@ -1,4 +1,4 @@
-use crate::policy::{self, GradeInput, Policy};
+use crate::policy::{self, Policy};
 use rusqlite::{params, types::ValueRef, Connection};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -172,6 +172,28 @@ pub fn bind_policy(
         return Err("Historical recalculation requires confirmation.".into());
     }
     let c = db.0.lock().map_err(err)?;
+    let body: String = c
+        .query_row("SELECT body FROM policies WHERE id=?1", [&policy_id], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    let policy: Policy = serde_json::from_str(&body).map_err(err)?;
+    let mut q = c
+        .prepare(
+            "SELECT g.grade FROM grades g JOIN subjects s ON s.id=g.subject_id WHERE s.term_id=?1",
+        )
+        .map_err(err)?;
+    let grades = q
+        .query_map([&term], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(err)?;
+    if grades
+        .iter()
+        .any(|grade| !policy.grading.bands.iter().any(|b| &b.label == grade))
+    {
+        return Err("Existing grades are absent from this policy. Update the grade table before recalculating.".into());
+    }
     let n=c.execute("UPDATE terms SET policy_id=?1 WHERE id=?2 AND profile_id=(SELECT profile_id FROM policies WHERE id=?1)",params![policy_id,term]).map_err(err)?;
     if n == 0 {
         return Err("Policy and semester must belong to the same profile.".into());

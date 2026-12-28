@@ -30,7 +30,7 @@ pub fn calculate(db: tauri::State<Database>, term: String) -> Result<Value, Stri
         .collect::<Result<Vec<_>, _>>()
         .map_err(e)?;
     let mut results = Vec::new();
-    let (mut total_p, mut total_h) = (0, 0);
+    let (mut total_p, mut total_h, mut total_remaining) = (0, 0, 0);
     for (id, name, override_t) in subjects {
         let mut q = c
             .prepare("SELECT kind,status,date FROM occurrences WHERE subject_id=?1")
@@ -58,6 +58,7 @@ pub fn calculate(db: tauri::State<Database>, term: String) -> Result<Value, Stri
                 })
                 .count() as u32
         });
+        total_remaining += remaining.unwrap_or(0);
         let threshold = policy::subject_threshold(a, override_t);
         let pred = threshold
             .map(|t| policy::predict(p, h, t, remaining, None))
@@ -97,7 +98,15 @@ pub fn calculate(db: tauri::State<Database>, term: String) -> Result<Value, Stri
     }
     let semester = if a.scope != "subject" {
         a.semester_threshold
-            .map(|t| policy::predict(total_p, total_h, t, None, None))
+            .map(|t| {
+                policy::predict(
+                    total_p,
+                    total_h,
+                    t,
+                    complete.then_some(total_remaining),
+                    None,
+                )
+            })
             .transpose()?
     } else {
         None
@@ -218,6 +227,7 @@ pub fn simulate(
     completed: f64,
     remaining: f64,
     target: f64,
+    expected: Option<f64>,
 ) -> Result<Value, String> {
     policy::validate(&policy)?;
     let (required, feasible) = policy::forecast(
@@ -227,7 +237,14 @@ pub fn simulate(
         target,
         policy.grading.maximum,
     )?;
-    Ok(json!({"required":required,"feasible":feasible}))
+    let maximum = policy.grading.maximum;
+    if expected.is_some_and(|x| !x.is_finite() || x < 0.0 || x > maximum) {
+        return Err("Expected GPA must be within the configured scale.".into());
+    }
+    let total = completed + remaining;
+    let best_case = (current * completed + maximum * remaining) / total;
+    let projected = expected.map(|x| (current * completed + x * remaining) / total);
+    Ok(json!({"required":required,"feasible":feasible,"bestCase":best_case,"projected":projected}))
 }
 #[tauri::command]
 pub fn attendance_simulation(

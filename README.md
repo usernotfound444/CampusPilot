@@ -2,6 +2,8 @@
 
 CampusPilot is an offline-first academic workspace for Windows. The desktop app uses Tauri, Rust, SQLite and React.
 
+![CampusPilot onboarding](docs/screenshots/onboarding.png)
+
 ## Development
 
 Install Node.js, Rust stable, the Windows C++ build tools and WebView2. Run `npm ci`, then `npm run tauri -- dev`. Use `npm run build`, `npm run lint` and `cargo test --manifest-path src-tauri/Cargo.toml` for checks. Build an installer with `npm run tauri -- build`.
