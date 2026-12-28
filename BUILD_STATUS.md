@@ -46,12 +46,14 @@ The following checks were performed on Windows x64 with synthetic academic data.
 | Calculations and persistence | Attendance and grade calculations checked against synthetic records. Timer state survived restart and completed history was recorded. Legacy schema 1 migrated through schema 4 with a backup and preserved its 75% policy. |
 | Reminders | A per-user scheduled task ran with the application window closed. The worker recorded successful delivery and the synthetic notification appeared in Windows notification history. The transient banner was not visually observed. |
 | Backup | Scheduled backups created files. Preview and confirmed restore created a separate profile. Automated tests also verified round trips and rejection of invalid policy data. |
-| Installation | Upgraded from the published 1.0.0 installer to 1.1.0, uninstalled, clean-installed 1.1.0 and uninstalled again. Both uninstalls removed the installed binary and registry entry. The existing application database modification time was unchanged. |
+| Installation | Upgraded from the published 1.0.0 installer to 1.1.0 using the NSIS update flag, uninstalled, clean-installed 1.1.0 and uninstalled again. Both uninstalls removed the installed binary and registry entry. The existing application database modification time was unchanged. |
 | Release build | Optimized x64 NSIS build succeeded. Windows reports the installer as unsigned. A local linker reported missing debug symbols for a system library. |
 
-The desktop launch measurement was 1,179 ms to the rendered window and 1,286 ms on restart. The application working set was 32,239,616 bytes. The seven-process tree including WebView2 was 412,499,968 bytes. Working-set sums can count shared pages more than once. These are single observations on this machine with synthetic data.
+The final installed build reached the rendered window in 1,724 ms and restarted in 963 ms. The application working set was 34,258,944 bytes. The seven-process tree including WebView2 was 410,796,032 bytes. Working-set sums can count shared pages more than once. These are single observations on this machine with synthetic data.
 
 The separate Python SQLite 3.45.1 in-memory benchmark used 100,000 occurrences and 20,000 records, with 30 iterations per query. Median times were 1.080 ms for subject attendance, 4.369 ms for a calendar date, 39.707 ms for indexed title search and 65.583 ms to fetch 20,000 profile records. These measurements do not represent packaged application disk I/O.
+
+The Windows CI investigation found a legacy WinRT dependency binding synchronization imports to the Windows enclave runtime. The notification implementation now uses current Windows bindings. The release import table is checked in CI. See [Windows Rust issue 165915](https://github.com/rust-lang/rust/issues/165915) for the underlying toolchain behavior.
 
 ## Screenshots
 
