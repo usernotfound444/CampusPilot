@@ -14,6 +14,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Select the Windows C compiler
+        shell: pwsh
+        run: |
+          $compiler = Join-Path $env:ProgramFiles 'LLVM\bin\clang-cl.exe'
+          if (!(Test-Path -LiteralPath $compiler)) { throw 'clang-cl is required on the Windows runner' }
+          & $compiler --version
+          "CC=$compiler" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: npm ci
       - run: npm run build
       - run: npm run lint
