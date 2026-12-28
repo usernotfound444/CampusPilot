@@ -1,0 +1,14 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, name TEXT NOT NULL, institution TEXT NOT NULL, department TEXT NOT NULL, degree TEXT NOT NULL, enrollment INTEGER NOT NULL, graduation INTEGER NOT NULL, timezone TEXT NOT NULL, demo INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS policies(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), version INTEGER NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(profile_id,version));
+CREATE TABLE IF NOT EXISTS terms(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), policy_id TEXT NOT NULL REFERENCES policies(id), name TEXT NOT NULL, academic_year TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, schedule_complete INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS subjects(id TEXT PRIMARY KEY, term_id TEXT NOT NULL REFERENCES terms(id), name TEXT NOT NULL, code TEXT NOT NULL, credits REAL NOT NULL CHECK(credits>=0), kind TEXT NOT NULL, instructor TEXT NOT NULL, threshold REAL CHECK(threshold BETWEEN 0 AND 100), UNIQUE(term_id,code));
+CREATE TABLE IF NOT EXISTS occurrences(id TEXT PRIMARY KEY, subject_id TEXT NOT NULL REFERENCES subjects(id), occurrence_key TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('present','absent','excused','cancelled','unrecorded')), UNIQUE(subject_id,occurrence_key));
+CREATE TABLE IF NOT EXISTS grades(id TEXT PRIMARY KEY, subject_id TEXT NOT NULL REFERENCES subjects(id), grade TEXT NOT NULL, source TEXT NOT NULL CHECK(source IN ('official','prediction')), course_key TEXT NOT NULL, UNIQUE(subject_id,source));
+CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), term_id TEXT REFERENCES terms(id), subject_id TEXT REFERENCES subjects(id), kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, date TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_occurrences_date ON occurrences(date);
+CREATE INDEX IF NOT EXISTS idx_records_kind ON records(profile_id,kind,date);
+CREATE INDEX IF NOT EXISTS idx_subjects_term ON subjects(term_id);
+CREATE INDEX IF NOT EXISTS idx_terms_profile ON terms(profile_id);
+INSERT OR IGNORE INTO migrations(version) VALUES(1);
